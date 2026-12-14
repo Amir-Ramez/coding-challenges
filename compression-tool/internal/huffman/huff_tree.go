@@ -90,3 +90,34 @@ func buildHuffTree(hh *HuffMinHeap) (*huffTree, error) {
 
 	return (*hh)[0], nil
 }
+
+func (h *huffTree) codes() map[byte]string {
+	codes := make(map[byte]string)
+
+	var buildCodes func(root node, prefix string)
+	buildCodes = func(root node, prefix string) {
+		if root == nil {
+			return
+		}
+
+		if root.isLeaf() {
+			leaf := root.(*leafNode)
+
+			if prefix == "" {
+				prefix = "0"
+			}
+
+			codes[leaf.char] = prefix
+			return
+		}
+
+		internal := root.(*internalNode)
+
+		buildCodes(internal.left, prefix+"0")
+		buildCodes(internal.right, prefix+"1")
+	}
+
+	buildCodes(h.root, "")
+
+	return codes
+}
