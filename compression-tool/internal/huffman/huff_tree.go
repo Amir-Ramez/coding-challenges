@@ -2,8 +2,12 @@ package huffman
 
 import (
 	"container/heap"
+	"encoding/binary"
 	"errors"
+	"io"
 )
+
+const magicNumber = "HUF1"
 
 type node interface {
 	isLeaf() bool
@@ -28,6 +32,10 @@ func (h leafNode) isLeaf() bool {
 
 func (h leafNode) getWeight() int {
 	return h.weight
+}
+
+func (h leafNode) getChar() byte {
+	return h.char
 }
 
 type internalNode struct {
@@ -120,4 +128,90 @@ func (h *huffTree) codes() map[byte]string {
 	buildCodes(h.root, "")
 
 	return codes
+}
+
+func (h *huffTree) serialize() []byte {
+	if h == nil || h.root == nil {
+		return nil
+	}
+
+	var buf []byte
+
+	var serializeNode func(root node)
+	serializeNode = func(root node) {
+		if root == nil {
+			return
+		}
+
+		if root.isLeaf() {
+			buf = append(buf, '1', root.(*leafNode).getChar())
+			return
+		}
+
+		buf = append(buf, '0')
+
+		internal := root.(*internalNode)
+		serializeNode(internal.left)
+		serializeNode(internal.right)
+	}
+
+	serializeNode(h.root)
+
+	return buf
+}
+
+// writeHeader writes the Huffman file header to w.
+//
+// The header consists of:
+//   - 4 bytes: magic number identifying the file format.
+//   - 4 bytes: serialized tree length, encoded as a big-endian uint32.
+//   - N bytes: serialized Huffman tree.
+//
+// The compressed payload is written after the header.
+func writeHeader(w io.Writer, tree *huffTree) error {
+	if w == nil {
+		return errors.New("nil writer")
+	}
+
+	if tree == nil || tree.root == nil {
+		return errors.New("cannot write header for empty Huffman tree")
+	}
+
+	serializedTree := tree.serialize()
+
+	if uint64(len(serializedTree)) > uint64(^uint32(0)) {
+		return errors.New("serialized Huffman tree is too large")
+	}
+
+	if err := writeAll(w, []byte(magicNumber)); err != nil {
+		return err
+	}
+
+	var length [4]byte
+	binary.BigEndian.PutUint32(length[:], uint32(len(serializedTree)))
+
+	if err := writeAll(w, length[:]); err != nil {
+		return err
+	}
+
+	return writeAll(w, serializedTree)
+}
+
+// writeAll writes the entire data slice to w.
+//
+// Unlike a single call to Write, it handles writers that write only
+// part of the supplied data.
+func writeAll(w io.Writer, data []byte) error {
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+
+	return nil
 }
