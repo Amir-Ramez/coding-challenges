@@ -1,9 +1,11 @@
 package huffman
 
 import (
+	"bytes"
 	"container/heap"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -97,6 +99,27 @@ func buildHuffTree(hh *HuffMinHeap) (*huffTree, error) {
 	}
 
 	return (*hh)[0], nil
+}
+
+func countFrequencies(r io.Reader) (map[byte]int, error) {
+	freq := make(map[byte]int)
+	buf := make([]byte, 32*1024)
+
+	for {
+		n, err := r.Read(buf)
+
+		for i := range n {
+			freq[buf[i]]++
+		}
+
+		if err != nil {
+			if err == io.EOF {
+				return freq, nil
+			}
+
+			return nil, err
+		}
+	}
 }
 
 func (h *huffTree) codes() map[byte]string {
@@ -228,6 +251,66 @@ func writeAll(w io.Writer, data []byte) error {
 			return io.ErrShortWrite
 		}
 		data = data[n:]
+	}
+
+	return nil
+}
+
+func Encode(src io.Reader, dst io.Writer) error {
+	if src == nil {
+		return errors.New("nil reader")
+	}
+	if dst == nil {
+		return errors.New("nil writer")
+	}
+
+	data, err := io.ReadAll(src)
+	if err != nil {
+		return fmt.Errorf("read input: %w", err)
+	}
+
+	frequencies, err := countFrequencies(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("count frequencies: %w", err)
+	}
+
+	if len(data) == 0 {
+		return writeHeader(dst, nil, 0)
+	}
+
+	var hh HuffMinHeap
+	for b, frequency := range frequencies {
+		hh = append(hh, newHuffTreeAsLeaf(b, frequency))
+	}
+
+	tree, err := buildHuffTree(&hh)
+	if err != nil {
+		return fmt.Errorf("build Huffman tree: %w", err)
+	}
+
+	codes := tree.codes()
+
+	if err := writeHeader(dst, tree, uint64(len(data))); err != nil {
+		return fmt.Errorf("write header: %w", err)
+	}
+
+	bw := newBitWriter(dst)
+
+	for _, b := range data {
+		code, ok := codes[b]
+		if !ok {
+			return fmt.Errorf("missing Huffman code for byte %d", b)
+		}
+
+		for _, bit := range code {
+			if err := bw.writeBit(bit == '1'); err != nil {
+				return fmt.Errorf("write encoded bit: %w", err)
+			}
+		}
+	}
+
+	if err := bw.flush(); err != nil {
+		return fmt.Errorf("flush encoded bits: %w", err)
 	}
 
 	return nil
