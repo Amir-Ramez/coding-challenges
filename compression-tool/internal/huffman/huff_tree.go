@@ -164,20 +164,30 @@ func (h *huffTree) serialize() []byte {
 //
 // The header consists of:
 //   - 4 bytes: magic number identifying the file format.
+//   - 8 bytes: original input size, encoded as a big-endian uint64.
 //   - 4 bytes: serialized tree length, encoded as a big-endian uint32.
 //   - N bytes: serialized Huffman tree.
 //
+// The original input size allows the decoder to determine when to stop
+// decoding, even when the final payload byte contains padding bits.
+//
 // The compressed payload is written after the header.
-func writeHeader(w io.Writer, tree *huffTree) error {
+func writeHeader(w io.Writer, tree *huffTree, originalSize uint64) error {
 	if w == nil {
 		return errors.New("nil writer")
 	}
 
-	if tree == nil || tree.root == nil {
-		return errors.New("cannot write header for empty Huffman tree")
+	emptyTree := tree == nil || tree.root == nil
+
+	if (originalSize == 0) != emptyTree {
+		return errors.New("original size and Huffman tree are inconsistent")
 	}
 
-	serializedTree := tree.serialize()
+	var serializedTree []byte
+
+	if !emptyTree {
+		serializedTree = tree.serialize()
+	}
 
 	if uint64(len(serializedTree)) > uint64(^uint32(0)) {
 		return errors.New("serialized Huffman tree is too large")
@@ -187,10 +197,17 @@ func writeHeader(w io.Writer, tree *huffTree) error {
 		return err
 	}
 
-	var length [4]byte
-	binary.BigEndian.PutUint32(length[:], uint32(len(serializedTree)))
+	var originalSizeBytes [8]byte
+	binary.BigEndian.PutUint64(originalSizeBytes[:], originalSize)
 
-	if err := writeAll(w, length[:]); err != nil {
+	if err := writeAll(w, originalSizeBytes[:]); err != nil {
+		return err
+	}
+
+	var treeLengthBytes [4]byte
+	binary.BigEndian.PutUint32(treeLengthBytes[:], uint32(len(serializedTree)))
+
+	if err := writeAll(w, treeLengthBytes[:]); err != nil {
 		return err
 	}
 
